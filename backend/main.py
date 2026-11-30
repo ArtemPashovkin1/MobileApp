@@ -38,6 +38,21 @@ class AnalyzeResponse(BaseModel):
     nuance: str
     tone: str
 
+# ===== NEW: контракт для нового клиента (версия тимлида) =====
+class ContextualTranslationRequest(BaseModel):
+    selectedText: str = Field(..., min_length=1, max_length=4000)
+    surroundingParagraph: str = Field(default="", max_length=12000)
+    context: str = Field(default="", max_length=12000)
+    sourceLanguage: str | None = None
+    targetLanguage: str = "ru"
+    instruction: str = Field(default="", max_length=2000)
+
+class ContextualTranslationResponse(BaseModel):
+    translation: str
+    explanation: str
+    nuance: str | None = None
+# ===== END NEW =====
+
 @app.get("/api/health")
 async def health():
     return {"status": "ok", "provider": os.getenv("LLM_PROVIDER", "unknown"), "model": os.getenv("LLM_MODEL", "unknown")}
@@ -67,6 +82,39 @@ async def analyze(req: AnalyzeRequest, request: Request):
     except Exception as e:
         logger.error(f"Сбой провайдера: {type(e).__name__}: {e}")
         raise HTTPException(status_code=502, detail=f"Провайдер временно недоступен ({type(e).__name__})")
+
+# ===== NEW: эндпоинт для нового клиента =====
+@app.post("/api/contextual-translation", response_model=ContextualTranslationResponse)
+@limiter.limit("10/minute")
+async def contextual_translation(req: ContextualTranslationRequest, request: Request):
+    logger.info(f"Контекстный перевод: язык={req.sourceLanguage}, длина={len(req.selectedText)}")
+    try:
+        adapter = get_adapter()
+        result = adapter.analyze(
+            req.selectedText,
+            req.surroundingParagraph or req.context,
+            "",
+            req.sourceLanguage or "",
+        )
+        if not result.translation or result.translation == "Ошибка формата":
+            raise HTTPException(status_code=502, detail="Неверный ответ модели")
+        nuance = result.nuance
+        if result.tone:
+            nuance = f"{nuance} Окрас: {result.tone}".strip()
+        return ContextualTranslationResponse(
+            translation=result.translation,
+            explanation=result.meaning,
+            nuance=nuance or None,
+        )
+    except HTTPException:
+        raise
+    except TimeoutError as e:
+        logger.error(f"Тайм-аут: {e}")
+        raise HTTPException(status_code=504, detail="Провайдер не ответил вовремя")
+    except Exception as e:
+        logger.error(f"Сбой провайдера: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail=f"Провайдер временно недоступен")
+# ===== END NEW =====
 
 @app.post("/api/illustrate")
 @limiter.limit("5/minute")
