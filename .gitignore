@@ -41,7 +41,7 @@ local.properties
 Thumbs.db
 
 # === Локальные файлы, которые НЕ должны попадать в Git ===
-backend/certs/
+backend/certs/ca_bundle.pem
 test_log.txt
 backend/test_log.txt
 *.log
